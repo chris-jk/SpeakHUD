@@ -34,7 +34,8 @@ let redactSuite = Suite("Redact") { t in
 // One line per suite; each lives in its own file.
 let suites = [harnessSuite, playbackSuite, spoolSuite, claudeHookSuite, configSuite, hookSuite, originSuite, linkSuite,
               replySuite, commandSuite, earSuite, micWatchSuite, audioSuite, logKeepSuite, phoneSuite, voiceSuite,
-              openCodeHookSuite, layeringSuite, rebuildSuite, collapseSuite, agentLinkSuite, redactSuite]
+              openCodeHookSuite, layeringSuite, rebuildSuite, collapseSuite, agentLinkSuite, redactSuite,
+              spokenLinksSuite]
 
 var failed = 0, total = 0
 for s in suites {

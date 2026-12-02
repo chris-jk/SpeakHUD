@@ -24,6 +24,7 @@ final class SpeechVoice: NSObject, Voice, AVSpeechSynthesizerDelegate {
     private var synth: AVSpeechSynthesizer?
     private var utterance = 0
     private var sliceStart = 0   // where in the full text the live utterance begins
+    private var said: SpokenLinks?   // the slice as spoken: web addresses said as their site
 
     func speak(_ text: String, from offset: Int, rate: Float, utterance id: Int) {
         stop()
@@ -33,7 +34,9 @@ final class SpeechVoice: NSObject, Voice, AVSpeechSynthesizerDelegate {
         utterance = id
         // Speak from the resume point so a speed change picks up where we left off
         // rather than restarting from the top.
-        let u = AVSpeechUtterance(string: ns.substring(from: sliceStart))
+        let spoken = SpokenLinks(ns.substring(from: sliceStart))
+        said = spoken
+        let u = AVSpeechUtterance(string: spoken.spoken)
         let env = ProcessInfo.processInfo.environment
         if let v = env["SPEAK_VOICE"], !v.isEmpty {
             // Accept either a voice identifier or a name; fall back gracefully.
@@ -108,7 +111,7 @@ final class SpeechVoice: NSObject, Voice, AVSpeechSynthesizerDelegate {
         guard s === synth else { return }
         spoke = true
         // Ranges are relative to the (possibly sliced) utterance; shift to full-text coords.
-        listener?.voiceSpoke(NSRange(location: sliceStart + characterRange.location,
-                                     length: characterRange.length), utterance: utterance)
+        let r = said?.map(characterRange) ?? characterRange
+        listener?.voiceSpoke(NSRange(location: sliceStart + r.location, length: r.length), utterance: utterance)
     }
 }
