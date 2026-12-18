@@ -20,6 +20,15 @@ so speech still plays with no navigation. Direct CLI hooks with a tty keep their
 normal origin detection. Terminal contents are not stored. This path depends on
 Codex's current database and title format; its failure mode is no navigation.
 
+Codex also sends notifications from temporary tasks that generate titles and
+recaps. The adapter recognizes their JSON only when the thread is absent from
+the readable database. Saved conversations can still reply with the same JSON.
+Generated titles stay silent. For a recap from the shared daemon, the adapter
+briefly retries the pane survey while Codex draws the text. It checks the full
+visible ↳ Recap block and any next step in the same folder, ignoring line wraps.
+One matching pane gets the reading and the click. With zero or multiple matches
+the recap stays silent, leaving the previous reading available for replay.
+
 `setup-codex.py` installs these scripts plus itself and the fallback executable in
 `$CODEX_HOME/speakhud/` (default `~/.codex/speakhud/`). It requires Python 3.11+ for
 standard-library TOML parsing. It prepends a marked root `notify` setting, preserves

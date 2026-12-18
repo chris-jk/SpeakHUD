@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Real Codex adapter + installer, isolated from the user's config and speakers."""
+from contextlib import closing
 import importlib.util
 import json
 import os
@@ -252,7 +253,7 @@ adapter.main()
         self.inherited = {"term": "AgentTerminal", "session": self.old, "app_pid": 44477}
         home = self.root / ".codex"
         home.mkdir()
-        with sqlite3.connect(home / "state_5.sqlite") as db:
+        with closing(sqlite3.connect(home / "state_5.sqlite")) as db, db:
             db.execute("CREATE TABLE threads (id TEXT PRIMARY KEY, name TEXT)")
             db.execute("INSERT INTO threads VALUES (?, ?)", ("one", name))
             db.execute("INSERT INTO threads VALUES (?, ?)", ("two", "Other conversation"))
@@ -348,6 +349,80 @@ adapter.main()
         pane = dict(self.pane(self.here, "x"), name=REPO.name)
         self.with_panes([pane], lambda: self.notify(self.payload()))
         self.assertFalse(self.items()[0].get("origin"))
+
+    def generated(self, body):
+        payload = self.payload("temporary")
+        payload["client"] = "codex-tui"
+        payload["last-assistant-message"] = json.dumps(body)
+        return payload
+
+    def test_generated_title_is_silent_but_same_json_in_a_real_thread_is_read(self):
+        self.prepare(None)
+        title = self.generated({"title": "Fix the pill"})
+        self.notify(title)
+        self.assertEqual(self.items(), [])
+        pane = dict(self.pane(self.here, "x"), name=REPO.name)
+        for body in ({"title": "Fix the pill"}, {"summary": "Report.", "next_action": None}):
+            payload = self.generated(body)
+            payload["thread-id"] = "one"
+            self.with_panes([pane], lambda: self.notify(payload))
+            self.assertEqual(self.items()[-1]["origin"]["session"], self.here)
+            self.assertEqual(self.items()[-1]["text"], json.dumps(body).replace("_", ""))
+
+    def test_generated_recap_finds_wrapped_block_and_reads_only_the_words(self):
+        self.prepare()
+        recap = self.generated({"summary": "Three giveaways drew 402 entrants.", "next_action": None})
+        other = dict(self.pane(self.old, "x"), name=REPO.name,
+                     screen="↳ Recap: Three giveaways drew 402 entrants. Still counting.\n")
+        here = dict(self.pane(self.here, "Fix the pill"),
+                    screen="  ↳ Recap: Three giveaways drew    \n           402 entrants. \n\n› Ask Codex")
+        self.with_panes([other, here], lambda: self.notify(recap))
+        item, = self.items()
+        self.assertEqual(item["text"], "Three giveaways drew 402 entrants.")
+        self.assertEqual(item["origin"]["session"], self.here)
+        self.assertEqual(item["origin"]["color"], "#12ab34")
+        self.assertNotIn("Ask Codex", json.dumps(item))
+
+    def test_recap_uses_next_step_and_never_follows_a_quote_or_wrong_pane(self):
+        self.prepare()
+        for spelling in ("next_action", "nextaction"):
+            recap = self.generated({"summary": "Results synced.", spelling: "Check the report."})
+            block = "↳ Recap: Results synced.\n           Next: Check the report."
+            panes = [dict(self.pane(self.old, "Other conversation"), screen=block.replace("Check", "Send")),
+                     dict(self.pane(self.here, "Fix the pill"), screen=block),
+                     dict(self.pane(self.other, "Test"), screen="› " + block)]
+            self.with_panes(panes, lambda: self.notify(recap))
+            self.assertEqual(self.items()[-1]["origin"]["session"], self.here)
+            self.assertEqual(self.items()[-1]["text"], "Results synced.\n\nNext: Check the report.")
+
+    def test_ambiguous_or_missing_recap_does_not_replace_a_real_reading(self):
+        self.prepare()
+        recap = self.generated({"summary": "Results synced.", "next_action": None})
+        panes = [dict(self.pane(s, "Test"), screen="↳ Recap: Results synced.") for s in (self.here, self.other)]
+        self.with_panes(panes, lambda: self.notify(recap))
+        self.notify(recap)  # terminal closed
+        self.assertEqual(self.items(), [])
+
+    def test_recap_waits_for_redraw_and_ignores_stale_and_other_folder_matches(self):
+        spec = importlib.util.spec_from_file_location("adapter", REPO / "hook/read-codex.py")
+        adapter = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(adapter)
+        block = "↳ Recap: Results synced."
+        old = dict(self.pane(self.old, "Test"), screen=block + "\n\n↳ Recap: Another update.")
+        other = dict(self.pane(self.other, "Test"), name="Test | elsewhere", screen=block)
+        here = dict(self.pane(self.here, "⠋ Test"), screen=block)
+        inherited = {"term": "iTerm.app", "session": self.old}
+        with patch.object(adapter, "agent_panes", side_effect=[[old, other], [here]]):
+            result = adapter.terminal_origin(None, str(REPO), inherited, "Results synced.")
+        self.assertEqual(result["session"], self.here)
+        with patch.object(adapter, "agent_panes", return_value=[old, other]):
+            self.assertEqual(adapter.terminal_origin(None, str(REPO), inherited, "Results synced."), {})
+
+    def test_unrelated_temporary_json_is_still_read(self):
+        self.prepare()
+        for obj in ({"title": "Report", "pages": 2}, {"summary": "Done.", "next_action": 2}):
+            self.notify(self.generated(obj))
+        self.assertEqual(len(self.items()), 2)
 
     def test_daemon_started_in_iterm_still_finds_the_agent_terminal_pane(self):
         self.prepare()
