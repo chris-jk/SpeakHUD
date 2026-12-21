@@ -14,11 +14,14 @@ final class FakeVoice: Voice {
     private(set) var calls: [Call] = []
     private(set) var lastUtterance = 0
     var speaker: String?
+    var volume: Float = 1
+    private(set) var volumes: [Float] = []    // the volume each speak was at
     private(set) var speakers: [String?] = []   // whose turn each speak was for
 
     func speak(_ text: String, from offset: Int, rate: Float, utterance: Int) {
         calls.append(.speak(text, from: offset, rate: rate))
         speakers.append(speaker)
+        volumes.append(volume)
         lastUtterance = utterance
     }
     func pause(immediately: Bool) { calls.append(.pause(immediately: immediately)) }
@@ -373,6 +376,34 @@ let playbackSuite = Suite("Playback") { t in
         _ = r.voice.take()
         p.cycleSpeed()
         t.expectEqual(r.voice.take(), [.stop, .speak("hello world", from: 6, rate: r2)], "restart at new rate")
+    }
+
+    do {  // volume while speaking restarts from the current word at the new level
+        let r = Rig(), p = r.playback!
+        p.enqueue(turn("hello world", key: "A"))
+        r.voice.word(at: 6)
+        _ = r.voice.take()
+        p.setVolume(0.3)
+        t.expectEqual(r.voice.take(), [.stop, .speak("hello world", from: 6, rate: 0.5)], "restart at the current word")
+        t.expectEqual(r.voice.volumes.last, 0.3, "spoken at the new volume")
+        p.setVolume(0.3)
+        t.expectEqual(r.voice.take(), [], "the same volume again changes nothing")
+        p.setVolume(7)
+        t.expectEqual(p.volume, 1, "clamped to 1")
+    }
+
+    do {  // volume while paused stays paused, and the resume is at the new level
+        let r = Rig(), p = r.playback!
+        p.enqueue(turn("hello world", key: "A"))
+        r.voice.word(at: 6)
+        p.togglePause()
+        _ = r.voice.take()
+        p.setVolume(0.2)
+        t.expectEqual(r.voice.take(), [.stop], "dropped, nothing said")
+        t.expectEqual(p.state.status, "⏸ Paused", "still paused")
+        p.togglePause()
+        t.expectEqual(r.voice.take(), [.speak("hello world", from: 6, rate: 0.5)], "resumes from the word")
+        t.expectEqual(r.voice.volumes.last, 0.2, "at the new volume")
     }
 
     do {  // speed / replay while you paused on top of a mic hold: release doesn't start it

@@ -15,6 +15,8 @@ protocol Voice: AnyObject {
     func speak(_ text: String, from offset: Int, rate: Float, utterance: Int)
     /// Whose turn is being read: a Voice per Project speaks each in a voice of its own.
     var speaker: String? { get set }
+    /// Loudness of the next `speak`, 0...1. Like the rate, it can't change mid-utterance.
+    var volume: Float { get set }
     /// Hold mid-utterance: `immediately` cuts off mid-word (the mic is opening);
     /// otherwise at the next word boundary.
     func pause(immediately: Bool)
@@ -65,6 +67,8 @@ final class Playback {
     private(set) var current: SpeechItem?
     private(set) var queue: [SpeechItem] = []
     private(set) var rateIndex: Int
+    /// The HUD's volume slider, 0...1. Speech only: the system volume is left alone.
+    private(set) var volume: Float
     private(set) var state = State()
 
     var onChange: (State) -> Void = { _ in }
@@ -111,7 +115,7 @@ final class Playback {
     /// `later` runs work after the current event is done; tests run it inline.
     /// `ear` is the mic for the reply window (none: never listens); `timer` runs work
     /// after a while and returns its cancel, and tests fire it by hand.
-    init(voice: Voice, rateIndex: Int = 1,
+    init(voice: Voice, rateIndex: Int = 1, volume: Float = 1,
          retire: @escaping (SpeechItem) -> Void = { Spool.done($0.file) },
          now: @escaping () -> Date = Date.init,
          later: @escaping (@escaping () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) },
@@ -126,6 +130,7 @@ final class Playback {
         self.ear = ear
         self.timer = timer
         self.rateIndex = Self.rateSteps.indices.contains(rateIndex) ? rateIndex : 1
+        self.volume = Self.clampVolume(volume)
         self.release = retire
         self.now = now
         state = makeState()
@@ -276,6 +281,19 @@ final class Playback {
     /// otherwise on the next resume. Never un-pauses.
     func cycleSpeed() {
         rateIndex = (rateIndex + 1) % Self.rateSteps.count
+        silence()
+        drive()
+        publish()
+    }
+
+    static func clampVolume(_ v: Float) -> Float { v.isFinite ? min(max(v, 0), 1) : 1 }
+
+    /// Set the volume. Like Speed: AVSpeech fixes loudness per utterance, so a live one
+    /// restarts from the current word at the new level. Never un-pauses.
+    func setVolume(_ v: Float) {
+        let v = Self.clampVolume(v)
+        guard v != volume else { return }
+        volume = v
         silence()
         drive()
         publish()
@@ -844,6 +862,7 @@ final class Playback {
                 utterance += 1
                 sound = .speaking
                 voice.speaker = c.source
+                voice.volume = volume
                 voice.speak(c.text, from: resumeAt, rate: Self.rateSteps[rateIndex], utterance: utterance)
             case .paused:
                 sound = .speaking

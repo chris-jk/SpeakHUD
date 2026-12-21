@@ -31,6 +31,10 @@ a standalone app.
   current word at the new rate (AVSpeech can't change rate live, so it restarts cleanly
   on a fresh synthesizer — reusing one after `stopSpeaking(.immediate)` silently drops
   audio).
+- **Volume** — the 🔊 button next to Speed drops down a slider for SpeakHUD's own voice
+  and chimes, so it can sit under whatever else is playing. The system volume is left
+  alone. Letting go of the slider restarts the sentence from the current word at the new
+  level (like Speed, AVSpeech fixes loudness per utterance), and the level is remembered.
 - **Remembers your speed** across launches (shared `UserDefaults` suite, so the app,
   the hook, and the hotkey all agree).
 - **Pause / Resume anywhere** with a system-wide `⌃⌥P` hotkey.

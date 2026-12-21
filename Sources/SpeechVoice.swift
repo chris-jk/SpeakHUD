@@ -5,6 +5,7 @@ import AVFoundation
 final class SpeechVoice: NSObject, Voice, AVSpeechSynthesizerDelegate {
     weak var listener: Playback?
     var speaker: String?
+    var volume: Float = 1
 
     /// The voices a Voice per Project casts from, read once: asking is slow.
     static let pool: [String] = {
@@ -50,6 +51,7 @@ final class SpeechVoice: NSObject, Voice, AVSpeechSynthesizerDelegate {
             }
         }
         u.rate = rate
+        u.volume = volume
         let s = AVSpeechSynthesizer()
         s.delegate = self
         synth = s

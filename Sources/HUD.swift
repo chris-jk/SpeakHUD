@@ -21,6 +21,8 @@ final class Controller: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var replayBtn: NSButton!
     var pauseBtn: NSButton!
     var speedBtn: NSButton!
+    var volumeBtn: NSButton!
+    private var volumePopover: NSPopover?
     var skipBtn: NSButton!
     var textView: NSTextView!
     var hideBtn: NSButton!
@@ -49,6 +51,7 @@ final class Controller: NSObject, NSWindowDelegate, NSTextViewDelegate {
     var hotkeyHint = "Pause / Resume anywhere:  ⌃⌥P"
 
     static let rateKey = "speakRateIndex"   // UserDefaults key for persisted speed
+    static let volumeKey = "speakVolume"    // and the volume slider, 0...1
 
     // Mic hold: something else is recording, so we're silent until it stops.
     private var micWatch: AnyObject?
@@ -157,7 +160,8 @@ final class Controller: NSObject, NSWindowDelegate, NSTextViewDelegate {
             ear = mic
             prepare = mic.prepare
         }
-        playback = Playback(voice: voice, rateIndex: Self.initialRateIndex(), ear: ear)
+        playback = Playback(voice: voice, rateIndex: Self.initialRateIndex(),
+                            volume: prefs.object(forKey: Self.volumeKey) as? Float ?? 1, ear: ear)
         voice.listener = playback
         ear?.listener = playback
         canListen = listens && ear != nil
@@ -165,18 +169,18 @@ final class Controller: NSObject, NSWindowDelegate, NSTextViewDelegate {
         super.init()
         playback.listens = canListen && prefs.bool(forKey: Self.listenKey)
         playback.obeys = canListen && prefs.bool(forKey: Self.obeyKey)
-        playback.onCommand = { _ in NSSound(named: "Bottle")?.play() }   // heard you
+        playback.onCommand = { [weak self] _ in self?.chime("Bottle") }   // heard you
         playback.onListen = { [weak self] _ in
             guard let self = self else { return }
             self.closeTimer?.invalidate()
             // Listening isn't speaking: a HUD shrunk to its bar stays shrunk.
             if !self.isMinimized { self.panel?.orderFrontRegardless() }
-            NSSound(named: "Tink")?.play()   // your turn
+            self.chime("Tink")   // your turn
         }
-        playback.onReplied = { outcome in
-            NSSound(named: outcome == .sent ? "Pop" : "Basso")?.play()
+        playback.onReplied = { [weak self] outcome in
+            self?.chime(outcome == .sent ? "Pop" : "Basso")
         }
-        playback.onEarFailed = { _ in NSSound(named: "Basso")?.play() }
+        playback.onEarFailed = { [weak self] _ in self?.chime("Basso") }
         micHold = MicHold(enabled: MicHold.storedEnabled(in: prefs)) { [weak self] busy in
             self?.playback.micChanged(busy: busy)
         }
@@ -233,6 +237,53 @@ final class Controller: NSObject, NSWindowDelegate, NSTextViewDelegate {
     @objc func changeSpeed() {
         playback.cycleSpeed()
         prefs.set(playback.rateIndex, forKey: Self.rateKey)   // remember it
+    }
+
+    /// The HUD's own sounds follow its volume slider too.
+    private func chime(_ name: String) {
+        guard let s = NSSound(named: name)?.copy() as? NSSound else { return }
+        s.volume = playback.volume
+        s.play()
+    }
+
+    static func volumeIcon(_ v: Float) -> String {
+        v <= 0 ? "🔇" : v < 0.34 ? "🔈" : v < 0.67 ? "🔉" : "🔊"
+    }
+
+    /// The volume button: a slider drops down under it. The level is applied when you
+    /// let go (each change restarts the utterance from the current word).
+    @objc func showVolume(_ sender: NSButton) {
+        if let p = volumePopover, p.isShown { p.performClose(nil); return }
+        let slider = NSSlider(value: Double(playback.volume), minValue: 0, maxValue: 1,
+                              target: self, action: #selector(volumeSlid(_:)))
+        slider.isVertical = true
+        slider.isContinuous = false
+        slider.frame = NSRect(x: 12, y: 30, width: 24, height: 130)
+        let label = NSTextField(labelWithString: "\(Int((playback.volume * 100).rounded()))%")
+        label.alignment = .center
+        label.font = .systemFont(ofSize: 11, weight: .medium)
+        label.frame = NSRect(x: 0, y: 8, width: 48, height: 16)
+        label.tag = 1
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 48, height: 170))
+        view.addSubview(slider)
+        view.addSubview(label)
+        let vc = NSViewController()
+        vc.view = view
+        let p = NSPopover()
+        p.contentViewController = vc
+        p.behavior = .transient
+        p.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+        volumePopover = p
+        lastInteraction = Date()
+    }
+
+    @objc func volumeSlid(_ slider: NSSlider) {
+        let v = Float(slider.doubleValue)
+        playback.setVolume(v)
+        prefs.set(playback.volume, forKey: Self.volumeKey)   // remember it
+        (slider.superview?.viewWithTag(1) as? NSTextField)?.stringValue = "\(Int((playback.volume * 100).rounded()))%"
+        log("volume: \(Int((playback.volume * 100).rounded()))%")
+        lastInteraction = Date()
     }
 
     /// The source pill was clicked: go to the terminal that's talking.
@@ -323,6 +374,7 @@ final class Controller: NSObject, NSWindowDelegate, NSTextViewDelegate {
         pauseBtn.title = Self.icon(s.pauseTitle)
         pauseBtn.toolTip = s.pauseTitle.split(separator: " ").dropFirst().joined(separator: " ")
         speedBtn.title = s.speedTitle
+        volumeBtn.title = Self.volumeIcon(playback.volume)
         queueLabel.stringValue = !s.queued.isEmpty ? "▸ \(s.queued.count) queued"
             : s.putOff > 0 ? "⏳ \(s.putOff) put off" : ""
         nextLabel.attributedStringValue = queuePreview(s.queued)
@@ -718,7 +770,7 @@ final class Controller: NSObject, NSWindowDelegate, NSTextViewDelegate {
         sourceBadge = badge
 
         // Icons only; titles and enabled state of pause, speed and skip come from render().
-        var x = w - 10 - 240
+        var x = w - 10 - 274
         func button(_ title: String, _ width: CGFloat, _ tip: String?, _ action: Selector) -> NSButton {
             let b = NSButton(title: title, target: self, action: action)
             b.frame = NSRect(x: x, y: h - 35, width: width, height: 26)
@@ -729,12 +781,14 @@ final class Controller: NSObject, NSWindowDelegate, NSTextViewDelegate {
             x += width
             return b
         }
-        // Most used first, nearest the pill (Chris, 11-13): skip, replay, pause, stop, speed.
+        // Most used first, nearest the pill (Chris, 11-13): skip, replay, pause, stop, speed;
+        // volume (12-20) after speed.
         skipBtn = button("⏭", 34, "Skip", #selector(skip))
         replayBtn = button("↻", 34, "Replay", #selector(replay))
         pauseBtn = button("", 34, nil, #selector(togglePause))
         _ = button("■", 34, "Stop", #selector(stopAll))
         speedBtn = button("", 70, "Speed", #selector(changeSpeed))
+        volumeBtn = button("", 34, "Volume", #selector(showVolume(_:)))
         // Hide, not Stop: the panel goes away, the speech keeps going, and the
         // menu-bar item brings it back.
         hideBtn = button("✕", 34, "Hide", #selector(minimize))
